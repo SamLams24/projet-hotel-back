@@ -2,9 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use Carbon\Carbon;
 use App\Models\Order;
 use App\Models\OrderItem;
-use Carbon\Carbon;
+use App\Http\Controllers\Controller;
 
 class BarStatsController extends Controller
 {

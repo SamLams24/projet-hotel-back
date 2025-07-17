@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 
 class UserController extends Controller
 {
@@ -16,7 +18,7 @@ class UserController extends Controller
     public function index()
     {        
 
-       // $this->authorize('viewAny', User::class);  // Assurez-vous que l'utilisateur est autorisé à voir tous les utilisateurs
+       // $this->authorize('viewAny', User::class);  
         return response()->json(User::all(), 200);
 
     }
@@ -31,25 +33,22 @@ class UserController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
             'password' => 'required|string|min:6',
-            'is_admin' => 'sometimes|boolean', // Permet de définir si l'utilisateur est un administrateur
         ]);
 
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
-            'is_admin' => $request->is_admin ?? false, // Par défaut, l'utilisateur n'est pas un administrateur
         ]);
+        // On v assigner le role Client
+        $user->assignRole('Client');
 
         return response()->json([
             'message' => 'Utilisateur créé avec succès',
             'user' => $user
         ], 201);
     }
-
-
-    //login 
-
+    
     public function login(Request $request)
 {
     $request->validate([
@@ -63,13 +62,18 @@ class UserController extends Controller
         return response()->json(['message' => 'Identifiants invalides'], 401);
     }
 
-    // Si l'utilisateur est authentifié, générez un token
     $token = $user->createToken('API Token')->plainTextToken;
 
     return response()->json([
         'message' => 'Connexion réussie',
         'token' => $token,
-        'is_admin'=>$user->is_admin,
+        'user' => [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'roles' => $user->getRoleNames(), 
+            'permissions' => $user->getAllPermissions()->pluck('name')
+        ]
     ], 200);
 }
 
@@ -84,12 +88,6 @@ class UserController extends Controller
         if (!$user) {
             return response()->json(['message' => 'Utilisateur non trouvé'], 404);
         }
-
-        // Vérifier si l'utilisateur connecté est celui qui demande les infos ou si c'est un administrateur
-      /*  if (Auth::id() != $user->id && !Auth::user()->is_admin) {
-            return response()->json(['message' => 'Accès interdit'], 403);
-        }*/
-
         return response()->json($user, 200);
     }
 
@@ -101,50 +99,21 @@ class UserController extends Controller
 public function update(Request $request, string $id)
 {
     try {
-        // Check authentication
+
         $authUser = Auth::user();
         if (!$authUser) {
             return response()->json(['message' => 'Non authentifié'], 401);
         }
-
-        // Find user to update
         $user = User::find($id);
         if (!$user) {
             return response()->json(['message' => 'Utilisateur non trouvé'], 404);
         }
 
-        // Validate request data
         $validated = $request->validate([
             'name' => 'sometimes|string|max:255',
             'email' => 'sometimes|string|email|max:255|unique:users,email,'.$user->id,
             'password' => 'sometimes|string|min:6',
-            'is_admin' => 'sometimes|boolean'
         ]);
-
-        // Update basic info
-        if ($authUser->is_admin){
-        if ($request->has('name')) {
-            $user->name = $validated['name'];
-        }
-        if ($request->has('email')) {
-            $user->email = $validated['email'];
-        }
-        if ($request->has('password')) {
-            $user->password = Hash::make($validated['password']);
-        }
-    
-        // Handle admin status change
-        if ($request->has('is_admin')) {
-            
-                
-            
-            $user->is_admin = $validated['is_admin'];
-        }
-    }else{
-        return response()->json([
-                    'message' => 'Seuls les administrateurs peuvent modifier les utilisateurs',
-                ], 403);
-    }
 
         $user->save();
 
@@ -154,7 +123,7 @@ public function update(Request $request, string $id)
         ], 200);
 
     } catch (\Exception $e) {
-        \Log::error('Erreur lors de la mise à jour: ' . $e->getMessage());
+        Log::error('Erreur lors de la mise à jour: ' . $e->getMessage());
         return response()->json([
             'message' => 'Une erreur est survenue lors de la mise à jour',
             'error' => $e->getMessage()
@@ -173,12 +142,6 @@ public function update(Request $request, string $id)
             return response()->json(['message' => 'Utilisateur non trouvé'], 404);
         }
 
-        // Assurez-vous que seul un administrateur peut supprimer un utilisateur
-        
-        if (!Auth::user()->is_admin) {
-            return response()->json(['message' => 'Accès interdit'], 403);
-        }
-
         $user->delete();
 
         return response()->json(['message' => 'Utilisateur supprimé avec succès'], 200);
@@ -192,16 +155,16 @@ public function update(Request $request, string $id)
     {
         $user = Auth::user();
         if ($user) {
-            $user->tokens()->delete(); // Révoque tous les tokens de l'utilisateur
-                    return response()->json(['message' => 'Déconnexion réussie'], 200);     
+            $user->tokens()->delete();
+            return response()->json(['message' => 'Déconnexion réussie'], 200);     
         } else {
-                    return response()->json(['message' => 'Utilisateur non authentifié'], 401);
+            return response()->json(['message' => 'Utilisateur non authentifié'], 401);
 
         }
     }
     /**
      * Rechercher des utilisateurs par nom ou email.
-     * Accessible uniquement par l'administrateur.
+     * Accessible aux personnes ayant la permission 'user-list'.
      */
     public function search(Request $request)    
     {
@@ -211,10 +174,13 @@ public function update(Request $request, string $id)
             return response()->json(['message' => 'Aucune requête de recherche fournie'], 400);
         }
 
-        // Rechercher par nom ou email
-        $users = User::where('name', 'like', "%{$query}%")
-            ->orWhere('email', 'like', "%{$query}%")
-            ->get();
+        $users = \App\Models\User::where(function ($q) use ($query) {
+                $q->where('name', 'like', "%{$query}%")
+                  ->orWhere('email', 'like', "%{$query}%");
+            })
+            ->role('Client') 
+            ->limit(10) 
+            ->get(['id', 'name', 'email']); 
 
         return response()->json($users, 200);
     }
@@ -259,6 +225,8 @@ public function update(Request $request, string $id)
 
         return response()->json(['message' => 'Email vérifié avec succès'], 200);
     }
+
+    
 }
 
 

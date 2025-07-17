@@ -4,8 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Order;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use App\Http\Controllers\Controller;
+use Illuminate\Support\Facades\Auth;
 
 class OrderController extends Controller
 {
@@ -17,12 +18,6 @@ class OrderController extends Controller
     public function index()
     {
         try {
-            if (!Auth::user()->is_admin) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Accès non autorisé'
-                ], 403);
-            }
 
             $orders = Order::with(['orderItems', 'orderItems.menuItem'])
                          ->latest()
@@ -107,12 +102,6 @@ class OrderController extends Controller
     public function update(Request $request, $id)
     {
         try {
-            if (!Auth::user()->is_admin) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Accès non autorisé'
-                ], 403);
-            }
 
             $order = Order::findOrFail($id);
 
@@ -140,12 +129,6 @@ class OrderController extends Controller
     public function destroy($id)
     {
         try {
-            if (!Auth::user()->is_admin) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Accès non autorisé'
-                ], 403);
-            }
 
             $order = Order::findOrFail($id);
             $order->orderItems()->delete();

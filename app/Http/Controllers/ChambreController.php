@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Chambre;
 use Illuminate\Http\Request;
+use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 
@@ -24,9 +25,10 @@ class ChambreController extends Controller
     public function store(Request $request)
     {
         try {
-            if (!Auth::user()->is_admin) {
-                return response()->json(['message' => 'Action non autorisée'], 403);
-            }
+            //On va enlever l ancienne lgique de verif admin
+            // if (!Auth::user()->is_admin) {
+            //     return response()->json(['message' => 'Action non autorisée'], 403);
+            // }
 
             $validatedData = $request->validate([
                 'numero_chambre' => 'required|integer|unique:chambres',
@@ -59,9 +61,6 @@ class ChambreController extends Controller
     public function update(Request $request, $id)
     {
         try {
-            if (!Auth::user()->is_admin) {
-                return response()->json(['message' => 'Action non autorisée'], 403);
-            }
 
             $chambre = Chambre::findOrFail($id);
 
@@ -123,9 +122,6 @@ class ChambreController extends Controller
     public function destroy($id)
     {
         try {
-            if (!Auth::user()->is_admin) {
-                return response()->json(['message' => 'Action non autorisée'], 403);
-            }
 
             $chambre = Chambre::findOrFail($id);
 

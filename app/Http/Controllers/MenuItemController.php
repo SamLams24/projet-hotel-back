@@ -4,17 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\MenuItem;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 
 class MenuItemController extends Controller
 {
-    public function __construct()
-    {
-        // Apply admin middleware to all methods except index
-        $this->middleware('admin')->except(['index']);
-    }
-
     public function index()
     {
         $menuItems = MenuItem::all();
@@ -23,10 +18,6 @@ class MenuItemController extends Controller
 
     public function store(Request $request)
     {
-        // Verify if user is admin
-        if (!Auth::user()->is_admin) {
-            return response()->json(['message' => 'Non autorisé'], 403);
-        }
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -66,10 +57,6 @@ class MenuItemController extends Controller
 
     public function update(Request $request, MenuItem $menuItem)
     {
-        // Verify if user is admin
-        if (!Auth::user()->is_admin) {
-            return response()->json(['message' => 'Non autorisé'], 403);
-        }
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -109,10 +96,6 @@ class MenuItemController extends Controller
 
     public function destroy(MenuItem $menuItem)
     {
-        // Verify if user is admin
-        if (!Auth::user()->is_admin) {
-            return response()->json(['message' => 'Non autorisé'], 403);
-        }
 
         try {
             if ($menuItem->image) {
