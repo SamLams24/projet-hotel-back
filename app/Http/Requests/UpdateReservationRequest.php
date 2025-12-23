@@ -11,7 +11,7 @@ class UpdateReservationRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return true;
+        return true; // La Policy du contrôleur gère l'autorisation
     }
 
     /**
@@ -22,8 +22,10 @@ class UpdateReservationRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'date_arrive' => 'required|date|after_or_equal:date_reservation',
-            'date_depart' => 'required|date|after:date_arrive',
+            // 'sometimes' signifie que le champ n'est pas obligatoire dans la requête,
+            // mais s'il est présent, il doit respecter les règles qui suivent.
+            'date_arrive' => 'sometimes|required|date|after_or_equal:today',
+            'date_depart' => 'sometimes|required|date|after:date_arrive',
         ];
     }
 }

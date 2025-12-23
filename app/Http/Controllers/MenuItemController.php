@@ -7,108 +7,102 @@ use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 
 class MenuItemController extends Controller
 {
-    public function index()
+    public function __construct()
     {
-        $menuItems = MenuItem::all();
-        return response()->json($menuItems);
+        $this->middleware('auth:api');
     }
 
+    /**
+     * GET /api/menu-items
+     * Pagination, recherche par nom/catégorie, filtre disponibilité.
+     */
+    public function index(Request $request)
+    {
+        $this->authorize('viewAny', MenuItem::class);
+        $query = MenuItem::query()->orderBy('name');
+
+        if ($request->filled('q')) {
+            $query->where('name', 'like', "%{$request->q}%");
+        }
+        return response()->json($query->paginate($request->input('per_page', 15)));
+    }
+
+    /**
+     * GET /api/menu-items/{id}
+     */
+    public function show(MenuItem $menuItem)
+    {
+        $this->authorize('view', $menuItem);
+        return response()->json($menuItem);
+    }
+
+    /**
+     * POST /api/menu-items
+     */
     public function store(Request $request)
     {
+        $this->authorize('create', MenuItem::class);
 
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'category' => 'required|string|max:255',
-            'price' => 'required|numeric|min:0',
+            'name'        => 'required|string|max:255',
+            'category'    => 'required|string|max:255',
+            'price'       => 'required|numeric|min:0',
             'description' => 'nullable|string',
-            'available' => 'required|boolean',
-            'image' => 'nullable|image|max:2048'
+            'available'   => 'required|boolean',
+            'image'       => 'nullable|image|max:4096',
         ]);
 
-        try {
-            $imagePath = null;
-            if ($request->hasFile('image')) {
-                $imagePath = $request->file('image')->store('menu-items', 'public');
-            }
-
-            $menuItem = MenuItem::create([
-                'name' => $validated['name'],
-                'category' => $validated['category'],
-                'price' => $validated['price'],
-                'description' => $validated['description'],
-                'available' => $validated['available'],
-                'image' => $imagePath
-            ]);
-
-            return response()->json([
-                'message' => 'Article créé avec succès',
-                'menuItem' => $menuItem
-            ], 201);
-        } catch (\Exception $e) {
-            if ($imagePath) {
-                Storage::disk('public')->delete($imagePath);
-            }
-            return response()->json(['message' => 'Erreur lors de la création'], 500);
+        if ($request->hasFile('image')) {
+            $validated['image'] = $request->file('image')->store('menu-items', 'public');
         }
+
+        $menuItem = MenuItem::create($validated);
+
+        return response()->json(['message' => 'Article créé.', 'menuItem' => $menuItem], 201);
     }
 
+    /**
+     * PATCH /api/menu-items/{menuItem}
+     */
     public function update(Request $request, MenuItem $menuItem)
     {
+        $this->authorize('update', $menuItem);
 
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'category' => 'required|string|max:255',
-            'price' => 'required|numeric|min:0',
+            'name'        => 'sometimes|required|string|max:255',
+            'category'    => 'sometimes|required|string|max:255',
+            'price'       => 'sometimes|required|numeric|min:0',
             'description' => 'nullable|string',
-            'available' => 'required|boolean',
-            'image' => 'nullable|image|max:2048'
+            'available'   => 'sometimes|required|boolean',
+            'image'       => 'nullable|image|max:4096',
         ]);
-
-        try {
-            $imagePath = $menuItem->image;
-            if ($request->hasFile('image')) {
-                if ($imagePath) {
-                    Storage::disk('public')->delete($imagePath);
-                }
-                $imagePath = $request->file('image')->store('menu-items', 'public');
-            }
-
-            $menuItem->update([
-                'name' => $validated['name'],
-                'category' => $validated['category'],
-                'price' => $validated['price'],
-                'description' => $validated['description'],
-                'available' => $validated['available'],
-                'image' => $imagePath
-            ]);
-
-            return response()->json([
-                'message' => 'Article mis à jour avec succès',
-                'menuItem' => $menuItem
-            ]);
-        } catch (\Exception $e) {
-            return response()->json(['message' => 'Erreur lors de la mise à jour'], 500);
+        if ($request->hasFile('image')) {
+            if ($menuItem->image) Storage::disk('public')->delete($menuItem->image);
+            $validated['image'] = $request->file('image')->store('menu-items', 'public');
         }
+
+        $menuItem->update($validated);
+
+        return response()->json(['message' => 'Article mis à jour.', 'menuItem' => $menuItem->fresh()]);
     }
 
+    /**
+     * DELETE /api/menu-items/{menuItem}
+     */
     public function destroy(MenuItem $menuItem)
     {
+        $this->authorize('delete', $menuItem);
 
-        try {
-            if ($menuItem->image) {
-                Storage::disk('public')->delete($menuItem->image);
-            }
-            
-            $menuItem->delete();
-            
-            return response()->json([
-                'message' => 'Article supprimé avec succès'
-            ], 200);
-        } catch (\Exception $e) {
-            return response()->json(['message' => 'Erreur lors de la suppression'], 500);
+        if ($menuItem->image) {
+            Storage::disk('public')->delete($menuItem->image);
         }
+        $menuItem->delete();
+
+        return response()->json(['message' => 'Article supprimé.']);
     }
 }

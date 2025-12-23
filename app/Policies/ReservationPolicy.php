@@ -4,48 +4,54 @@ namespace App\Policies;
 
 use App\Models\Reservation;
 use App\Models\User;
-use Illuminate\Auth\Access\Response;
+use Illuminate\Auth\Access\HandlesAuthorization;
 
 class ReservationPolicy
 {
     /**
-     * Determine whether the user can view any models.
+     * Règle pour voir la liste de TOUTES les réservations.
+     * Seuls les utilisateurs avec la permission peuvent.
      */
     public function viewAny(User $user): bool
     {
-        //
+        return $user->can('reservation-list-all');
     }
 
     /**
-     * Determine whether the user can view the model.
+     * Règle pour voir UNE réservation spécifique.
+     * L'utilisateur doit être le propriétaire OU avoir la permission de tout voir.
      */
     public function view(User $user, Reservation $reservation): bool
     {
-        //
+        return $user->id === $reservation->user_id || $user->hasPermissionTo('reservation-view-any');
     }
 
-    /**
-     * Determine whether the user can create models.
+   /**
+     * Règle pour créer une réservation.
+     * L'utilisateur doit avoir la permission de créer pour lui-même OU pour les autres.
      */
     public function create(User $user): bool
     {
-        //
+        return $user->hasPermissionTo('reservation-create-own') || $user->hasPermissionTo('reservation-create-for-others');
     }
 
+
     /**
-     * Determine whether the user can update the model.
+     * Règle pour mettre à jour une réservation.
+     * L'utilisateur doit être le propriétaire OU avoir la permission d'annuler/modifier.
      */
     public function update(User $user, Reservation $reservation): bool
     {
-        //
+        return $user->hasPermissionTo('reservation-update-any');
     }
 
-    /**
-     * Determine whether the user can delete the model.
+     /**
+     * Règle pour supprimer/annuler une réservation.
+     * Même logique que la mise à jour.
      */
     public function delete(User $user, Reservation $reservation): bool
     {
-        //
+        return $user->hasPermissionTo('reservation-delete-any');
     }
 
     /**

@@ -3,185 +3,165 @@
 namespace App\Http\Controllers;
 
 use App\Models\Chambre;
+use App\Models\Reservation;
 use Illuminate\Http\Request;
-use App\Http\Controllers\Controller;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\StoreChambreRequest;
+use App\Http\Requests\UpdateChambreRequest;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 
 class ChambreController extends Controller
 {
-
-
-    public function index()
+    public function __construct()
     {
-        try {
-            $chambres = Chambre::all();
-            return response()->json(['chambres' => $chambres], 200);
-        } catch (\Exception $e) {
-            return response()->json(['message' => 'Erreur lors de la récupération des chambres'], 500);
+        $this->middleware('auth:api')->except(['index', 'show']);
+    }
+
+    /**
+     * Affiche une liste paginée et filtrable des chambres. (Publique)
+     */
+    public function index(Request $request)
+    {
+        $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
+
+        $query = Chambre::query();
+
+        // filter disponibilité: accepte '1','0','true','false'
+        if ($request->filled('disponible')) {
+            $val = $request->input('disponible');
+            $bool = null;
+            if (strtolower($val) === 'true' || $val === '1') {
+                $bool = true;
+            } elseif (strtolower($val) === 'false' || $val === '0') {
+                $bool = false;
+            }
+            if ($bool !== null) {
+                $query->where('disponibilite', $bool ? 1 : 0);
+            }
         }
-    }
 
-    public function store(Request $request)
-    {
-        try {
-            //On va enlever l ancienne lgique de verif admin
-            // if (!Auth::user()->is_admin) {
-            //     return response()->json(['message' => 'Action non autorisée'], 403);
-            // }
-
-            $validatedData = $request->validate([
-                'numero_chambre' => 'required|integer|unique:chambres',
-                'type' => 'required|in:Simple,Double,Suite',
-                'prix_nuite' => 'required|numeric|min:0',
-                'disponibilite' => 'required|boolean',
-                'description' => 'nullable|string|max:2500',
-                'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
-            ]);
-
-            if ($request->hasFile('photo')) {
-                $photoPath = $request->file('photo')->store('photos', 'public');
-                $validatedData['photo'] = $photoPath;
-            }
-
-            $chambre = Chambre::create($validatedData);
-            return response()->json([
-                'message' => 'Chambre créée avec succès',
-                'chambre' => $chambre
-            ], 201);
-
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Erreur lors de la création de la chambre',
-                'error' => $e->getMessage()
-            ], 500);
+        // recherche libre
+        if ($request->filled('q')) {
+            $search = trim($request->input('q'));
+            $query->where(function ($q) use ($search) {
+                $q->where('numero_chambre', 'like', "%{$search}%")
+                    ->orWhere('type', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%");
+            });
         }
-    }
 
-    public function update(Request $request, $id)
-    {
-        try {
+        // Tri corrigé
+        $sortBy = in_array($request->input('sort'), ['prix_nuite', 'numero_chambre', 'type', 'created_at'])
+            ? $request->input('sort')
+            : 'numero_chambre';
+        $sortDir = $request->input('dir', 'asc') === 'desc' ? 'desc' : 'asc';
 
-            $chambre = Chambre::findOrFail($id);
+        $chambres = $query->orderBy($sortBy, $sortDir)->paginate($perPage);
 
-            $validatedData = $request->validate([
-                'numero_chambre' => 'integer|unique:chambres,numero_chambre,' . $id,
-                'type' => 'in:Simple,Double,Suite',
-                'prix_nuite' => 'numeric|min:0',
-                'disponibilite' => 'boolean',
-                'description' => 'nullable|string|max:2500',
-                'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
-            ]);
-
-            if ($request->hasFile('photo')) {
-                if ($chambre->photo) {
-                    Storage::disk('public')->delete($chambre->photo);
-                }
-                $photoPath = $request->file('photo')->store('photos', 'public');
-                $validatedData['photo'] = $photoPath;
-            }
-
-            if ($request->has('numero_chambre')) {
-            $chambre->numero_chambre = $validatedData['numero_chambre'];
-            }
-            if ($request->has('type')) {
-                $chambre->type = $validatedData['type'];
-            }
-            if ($request->has('prix_nuite')) {
-                $chambre->prix_nuite = $validatedData['prix_nuite'];
-            }
-            if ($request->has('disponibilite')) {
-                $chambre->disponibilite = $validatedData['disponibilite'];
-            }
-            if ($request->has('description')) {
-                $chambre->description = $validatedData['description'];
-            }
-
-
-        // Save changes to database
-            $saved = $chambre->save();
-            if (!$saved) {
-                return response()->json(['message' => 'Erreur lors de la mise à jour de la chambre'], 500);
-            }
-
-            return response()->json([
-                'message' => 'Chambre mise à jour avec succès',
-                'chambre' => $chambre->fresh()
-            ], 200);
-
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Erreur lors de la mise à jour de la chambre',
-                'error' => $e->getMessage()
-            ], 500);
-        }
-    }
-
-    
-
-    public function destroy($id)
-    {
-        try {
-
-            $chambre = Chambre::findOrFail($id);
-
-            if ($chambre->photo) {
-                Storage::disk('public')->delete($chambre->photo);
-            }
-
-            $chambre->delete();
-
-            return response()->json([
-                'message' => 'Chambre supprimée avec succès'
-            ], 200);
-
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Erreur lors de la suppression de la chambre',
-                'error' => $e->getMessage()
-            ], 500);
-        }
-    }
-
-public function show($id)
-{
-    try {
-        $chambre = Chambre::findOrFail($id);
-
-        return response()->json([
-            'success' => true,
-            'chambre' => $chambre
-        ], 200);
-
-    } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
-        return response()->json([
-            'success' => false,
-            'message' => 'Chambre non trouvée'
-        ], 404);
-
-    } catch (\Exception $e) {
-        return response()->json([
-            'success' => false,
-            'message' => 'Une erreur est survenue lors de la récupération de la chambre',
-            'error' => $e->getMessage()
-        ], 500);
-    }
-}
-
-
- public function searchChambres(Request $request)
-    {
-        $request->validate([
-            'start_date' => 'required|date',
-            'end_date' => 'required|date|after_or_equal:start_date',
-        ]);
-
-        $startDate = $request->input('start_date');
-        $endDate = $request->input('end_date');
-
-        $chambres = Chambre::where('disponibilite', 1)
-        ->whereBetween('created_at', [$startDate, $endDate])
-        ->get();
+        // Transformation pour ajouter photo_url
+        $chambres->getCollection()->transform(function ($chambre) {
+            return $this->appendPhotoUrl($chambre);
+        });
 
         return response()->json($chambres);
-    }}
+    }
+
+    /**
+     * GET /api/chambres/{id}
+     */
+    public function show(Chambre $chambre)
+    {
+        return response()->json($this->appendPhotoUrl($chambre));
+    }
+
+    /**
+     * POST /api/chambres
+     */
+    public function store(StoreChambreRequest $request)
+    {
+        $this->authorize('create', Chambre::class);
+        $validated = $request->validated();
+
+        // Gestion de l'upload de photo
+        if ($request->hasFile('photo')) {
+            $validated['photo'] = $request->file('photo')->store('chambres', 'public');
+        }
+
+        $chambre = Chambre::create($validated);
+
+        return response()->json([
+            'message' => 'Chambre créée avec succès.',
+            'chambre' => $this->appendPhotoUrl($chambre)
+        ], 201);
+    }
+
+    /**
+     * PUT/PATCH /api/chambres/{id}
+     */
+    public function update(UpdateChambreRequest $request, Chambre $chambre)
+    {
+        $this->authorize('update', $chambre);
+        $validated = $request->validated();
+
+        // Gestion de l'upload de photo
+        if ($request->hasFile('photo')) {
+            // Supprimer l'ancienne photo si elle existe
+            if ($chambre->photo && Storage::disk('public')->exists($chambre->photo)) {
+                Storage::disk('public')->delete($chambre->photo);
+            }
+            $validated['photo'] = $request->file('photo')->store('chambres', 'public');
+        }
+
+        $chambre->update($validated);
+
+        return response()->json([
+            'message' => 'Chambre mise à jour avec succès.',
+            'chambre' => $this->appendPhotoUrl($chambre->fresh())
+        ]);
+    }
+
+    /**
+     * DELETE /api/chambres/{id}
+     */
+    public function destroy(Chambre $chambre)
+    {
+        $this->authorize('delete', $chambre);
+
+        // Vérifier s'il y a des réservations actives ou futures
+        if ($chambre->reservations()->where('date_depart', '>=', now()->toDateString())->exists()) {
+            return response()->json([
+                'message' => 'Impossible de supprimer une chambre avec des réservations actives ou futures.'
+            ], 409);
+        }
+
+        DB::transaction(function () use ($chambre) {
+            // Supprimer la photo si elle existe
+            if ($chambre->photo && Storage::disk('public')->exists($chambre->photo)) {
+                Storage::disk('public')->delete($chambre->photo);
+            }
+            $chambre->delete();
+        });
+
+        return response()->json(['message' => 'Chambre supprimée avec succès.']);
+    }
+
+    /**
+     * Méthode privée pour ajouter l'URL complète de la photo.
+     */
+    private function appendPhotoUrl(Chambre $chambre): Chambre
+    {
+        if ($chambre->photo) {
+            $chambre->photo_url = asset('storage/' . $chambre->photo);
+        } else {
+            $chambre->photo_url = null;
+        }
+
+        // Retirer le champ 'image' s'il existe (ligne corrigée)
+        unset($chambre->image);
+
+        return $chambre;
+    }
+}

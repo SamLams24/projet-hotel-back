@@ -3,148 +3,120 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use App\Models\MenuItem;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use App\Http\Controllers\Controller;
-use Illuminate\Support\Facades\Auth;
 
 class OrderController extends Controller
 {
     public function __construct()
     {
-        $this->middleware('auth:sanctum');
+        $this->middleware('auth:api');
     }
 
-    public function index()
+    /**
+     * Affiche la liste des commandes. (Personnel uniquement)
+     */
+    public function index(Request $request)
     {
-        try {
+        $this->authorize('viewAny', Order::class);
 
-            $orders = Order::with(['orderItems', 'orderItems.menuItem'])
-                         ->latest()
-                         ->get();
+        $query = Order::with('orderItems.menuItem')->latest();
 
-            return response()->json([
-                'success' => true,
-                'data' => $orders
-            ], 200);
-
-        } catch (\Exception $e) {
-            Log::error('Erreur récupération commandes:', ['error' => $e->getMessage()]);
-            return response()->json([
-                'success' => false,
-                'message' => 'Erreur lors de la récupération des commandes'
-            ], 500);
+        if ($request->filled('status')) {
+            $query->where('status', $request->string('status'));
         }
+        if ($request->filled('q')) {
+            // Recherche sur le nouveau champ 'location'
+            $query->where('location', 'like', "%{$request->q}%");
+        }
+
+        return response()->json($query->paginate($request->input('per_page', 15)));
     }
 
+    /**
+     * Crée une nouvelle commande.
+     */
     public function store(Request $request)
     {
-        try {
-            $validated = $request->validate([
-                'room_number' => 'required|integer',
-                'status' => 'required|in:pending,preparing,ready,delivered',
-                'total' => 'required|numeric|min:0',
-                'items' => 'required|array|min:1',
-                'items.*.menu_item_id' => 'required|exists:menu_items,id',
-                'items.*.quantity' => 'required|integer|min:1',
-                'items.*.unit_price' => 'required|numeric|min:0'
-            ]);
+        $this->authorize('create', Order::class);
 
-            $order = Order::create([
-                'room_number' => $validated['room_number'],
-                'status' => $validated['status'],
-                'total' => $validated['total']
+        $validated = $request->validate([
+            'order_type' => ['required', Rule::in([Order::TYPE_ROOM_SERVICE, Order::TYPE_RESTAURANT])],
+            'location'   => 'required|string|max:255',
+            'items'      => 'required|array|min:1',
+            'items.*.menu_item_id' => 'required|integer|exists:menu_items,id',
+            'items.*.quantity'     => 'required|integer|min:1',
+            'note'       => 'nullable|string|max:1000',
+        ]);
+
+        $order = DB::transaction(function () use ($validated, $request) {
+            $menuItems = MenuItem::find(collect($validated['items'])->pluck('menu_item_id'));
+            $total = collect($validated['items'])->sum(function ($item) use ($menuItems) {
+                $menuItem = $menuItems->find($item['menu_item_id']);
+                return $menuItem->price * $item['quantity'];
+            });
+
+            $newOrder = Order::create([
+                'user_id'    => $request->user()->id,
+                'order_type' => $validated['order_type'],
+                'location'   => $validated['location'],
+                'status'     => 'pending',
+                'total'      => $total,
+                'note'       => $validated['note'] ?? null,
             ]);
 
             foreach ($validated['items'] as $item) {
-                $order->orderItems()->create([
+                $menuItem = $menuItems->find($item['menu_item_id']);
+                $newOrder->orderItems()->create([
                     'menu_item_id' => $item['menu_item_id'],
-                    'quantity' => $item['quantity'],
-                    'unit_price' => $item['unit_price']
+                    'quantity'     => $item['quantity'],
+                    'unit_price'   => $menuItem->price,
+                    'line_total'   => $menuItem->price * $item['quantity'],
                 ]);
             }
+            return $newOrder;
+        });
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Commande créée avec succès',
-                'data' => $order->load('orderItems')
-            ], 201);
-
-        } catch (\Exception $e) {
-            Log::error('Erreur création commande:', ['error' => $e->getMessage()]);
-            return response()->json([
-                'success' => false,
-                'message' => 'Erreur lors de la création de la commande',
-                'error' => $e->getMessage()
-            ], 500);
-        }
+        return response()->json(['message' => 'Commande créée.', 'data' => $order->load('orderItems.menuItem')], 201);
     }
 
-    public function show($id)
+    /**
+     * Affiche une commande spécifique.
+     */
+    public function show(Order $order)
     {
-        try {
-            $order = Order::with('orderItems')->findOrFail($id);
-
-            return response()->json([
-                'success' => true,
-                'data' => $order
-            ], 200);
-
-        } catch (\Exception $e) {
-            Log::error('Erreur récupération commande:', ['id' => $id, 'error' => $e->getMessage()]);
-            return response()->json([
-                'success' => false,
-                'message' => 'Commande non trouvée'
-            ], 404);
-        }
+        $this->authorize('view', $order);
+        return response()->json($order->load('orderItems.menuItem'));
     }
 
-    public function update(Request $request, $id)
+    /**
+     * Met à jour le statut d'une commande.
+     */
+    public function update(Request $request, Order $order)
     {
-        try {
+        $this->authorize('update', $order);
 
-            $order = Order::findOrFail($id);
+        $validated = $request->validate([
+            'status' => ['required', Rule::in(['pending', 'preparing', 'ready', 'delivered', 'cancelled'])],
+        ]);
 
-            $validated = $request->validate([
-                'status' => 'required|in:pending,preparing,ready,delivered',
-            ]);
+        $order->update($validated);
 
-            $order->update($validated);
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Statut mis à jour avec succès',
-                'data' => $order->fresh()
-            ], 200);
-
-        } catch (\Exception $e) {
-            Log::error('Erreur mise à jour commande:', ['id' => $id, 'error' => $e->getMessage()]);
-            return response()->json([
-                'success' => false,
-                'message' => 'Erreur lors de la mise à jour de la commande'
-            ], 500);
-        }
+        return response()->json(['message' => 'Statut mis à jour.', 'data' => $order->fresh()]);
     }
 
-    public function destroy($id)
+    /**
+     * Annule/Supprime une commande.
+     */
+    public function destroy(Order $order)
     {
-        try {
+        $this->authorize('delete', $order);
 
-            $order = Order::findOrFail($id);
-            $order->orderItems()->delete();
-            $order->delete();
+        $order->delete();
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Commande supprimée avec succès'
-            ], 200);
-
-        } catch (\Exception $e) {
-            Log::error('Erreur suppression commande:', ['id' => $id, 'error' => $e->getMessage()]);
-            return response()->json([
-                'success' => false,
-                'message' => 'Erreur lors de la suppression de la commande'
-            ], 500);
-        }
+        return response()->json(['message' => 'Commande supprimée.']);
     }
 }

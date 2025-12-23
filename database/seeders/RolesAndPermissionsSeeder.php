@@ -6,64 +6,86 @@ use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
+use App\Models\User;
+use Illuminate\Support\Facades\Hash;
 
 class RolesAndPermissionsSeeder extends Seeder
 {
-    /**
-     * Run the database seeds.
-     */
     public function run(): void
     {
-        //
-        //On va commencer en reinitialisant le cache des roles et permissions
+        // Réinitialiser le cache des rôles et permissions
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
-        //On va créer les Permisions
-        $permissions = [
-            //Perm pour gerer les utilisateurs
-            'user-list', 'user-create', 'user-edit', 'user-delete',
-            //Perm pour gerer les chambres
-            'room-list', 'room-create', 'room-edit', 'room-delete',
-            // Perm pour gerer les reservations
-            'reservation-list-all', 'reservation-create-for-others',//Une reservation créer pour un client donc soit par le receptionniste
-            'reservation-list-own', 'reservation-create-own', 'reservation-cancel',
-            //Perm pour gerer le bar
-            'bar-menu-manage', 'bar-orders-manage', 'bar-stats-view', 
-            // Perm du Super Admin , le boss koi
-            'role-manage'// pour le moment hihi
+        Permission::query()->delete();
+        Role::query()->delete();
 
+        // --- Définition des Permissions ---
+        $permissions = [
+            // Utilisateurs
+            'user-list', 'user-create', 'user-view', 'user-update', 'user-delete', 'user-update-role',
+            'user-view-self', 'user-update-self',
+            // Chambres
+            'room-list', 'room-create', 'room-view', 'room-update', 'room-delete',
+            // Réservations
+            'reservation-list-all', 'reservation-create-for-others', 'reservation-view-any', 'reservation-update-any', 'reservation-delete-any',
+            'reservation-list-own', 'reservation-create-own',
+            // Services (Bar, Resto, Spa)
+            'service-menu-manage', 'service-order-manage', 'service-stats-view',
+            // Facturation
+            'invoice-generate', 'invoice-list', 'invoice-view', 'invoice-update-status',
+            // Système
+            'system-role-manage', 'system-dashboard-view'
         ];
 
-        foreach ($permissions as $p) {
-            Permission::firstOrCreate(['name' => $p, 'guard_name' => 'web']);
-        }
+        foreach ($permissions as $permission) {
+            Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'api']);
 
-        //creation role et assign perm
-        //Role client
-        $clientRole = Role::firstOrCreate(['name' => 'Client', 'guard_name' => 'web'])->givePermissionTo(['reservation-list-own', 'reservation-create-own']);
-        //role receptionniste
-        $receptionistRole = Role::firstOrCreate(['name' => 'Receptionist', 'guard_name' => 'web'])
-            ->givePermissionTo([
-                'room-list', 'room-edit', 
-                'reservation-list-all',
-                'reservation-create-for-others',
-                'reservation-cancel',
-                'user-list' 
-            ]);
-        //role manager du bar
-        $barManagerRole = Role::firstOrCreate(['name' => 'Bar-Manager', 'guard_name' => 'web'])->givePermissionTo(['bar-menu-manage', 'bar-orders-manage', 'bar-stats-view']);
-        //role du super admin
-        $superAdminRole = Role::firstOrCreate(['name' => 'Super-Admin', 'guard_name' => 'web']);
-        $superAdminRole->givePermissionTo(Permission::all());
-        //Test super admin
-        $user = \App\Models\User::firstOrCreate(
+        }
+        $this->command->info('Permissions created.');
+
+        // --- Définition des Rôles et Assignation des Permissions ---
+
+        // Rôle Client (permissions de base)
+        $clientRole = Role::firstOrCreate(['name' => 'Client', 'guard_name' => 'api']);
+        $clientRole->syncPermissions([
+            'user-view-self', 'user-update-self',
+            'reservation-list-own', 'reservation-create-own'
+        ]);
+        $this->command->info('Client role and permissions assigned.');
+
+        // Rôle Service Manager
+        $serviceManagerRole = Role::firstOrCreate(['name' => 'Service-Manager', 'guard_name' => 'api']);
+        $serviceManagerRole->syncPermissions([
+            'system-dashboard-view',
+            'service-menu-manage', 'service-order-manage', 'service-stats-view'
+        ]);
+        $this->command->info('Service-Manager role and permissions assigned.');
+
+        // Rôle Réceptionniste
+        $receptionistRole = Role::firstOrCreate(['name' => 'Receptionist', 'guard_name' => 'api']);
+        $receptionistRole->syncPermissions([
+            'system-dashboard-view',
+            'user-list', 'user-create', 'user-view', 'user-update',
+            'room-list', 'room-create', 'room-view', 'room-update', 'room-delete',
+            'reservation-list-all', 'reservation-create-for-others', 'reservation-view-any', 'reservation-update-any', 'reservation-delete-any',
+            'invoice-generate', 'invoice-list', 'invoice-view', 'invoice-update-status'
+        ]);
+        $this->command->info('Receptionist role and permissions assigned.');
+
+        // Rôle Super Admin (a toutes les permissions)
+        $superAdminRole = Role::firstOrCreate(['name' => 'Super-Admin', 'guard_name' => 'api']);
+        $superAdminRole->syncPermissions(Permission::all());
+        $this->command->info('Super-Admin role created and given all permissions.');
+
+        // --- Création de l'utilisateur Super Admin de test ---
+        $adminUser = User::firstOrCreate(
             ['email' => 'admin@hotel.com'],
             [
                 'name' => 'Super Admin',
-                'password' => \Illuminate\Support\Facades\Hash::make('password')
+                'password' => Hash::make('admin') // A CHANGER
             ]
         );
-        $user->assignRole($superAdminRole);
+        $adminUser->assignRole($superAdminRole);
+        $this->command->info('Super Admin user created and assigned.');
     }
 }

@@ -4,229 +4,146 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
-use App\Http\Controllers\Controller;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
+use App\Http\Controllers\Controller;
 
 class UserController extends Controller
 {
-    /**
-     * Afficher la liste des utilisateurs.
-     * Accessible uniquement par l'administrateur.
-     */
-    public function index()
-    {        
-
-       // $this->authorize('viewAny', User::class);  
-        return response()->json(User::all(), 200);
-
+    public function __construct()
+    {
+        // Guard API (JWT) — change 'api' si ton guard a un autre nom
+        $this->middleware('auth:api');
     }
 
     /**
-     * Enregistrer un nouvel utilisateur.
-     * Accessible à tous les utilisateurs non authentifiés.
+     * Affiche une liste paginée des utilisateurs.
+     */
+    public function index(Request $request)
+    {
+        $this->authorize('viewAny', User::class);
+
+        $query = User::with('roles');
+
+        if ($request->filled('q')) {
+            $q = $request->q;
+            $query->where(fn($qb) =>
+                $qb->where('name', 'like', "%{$q}%")
+                   ->orWhere('email', 'like', "%{$q}%")
+            );
+        }
+
+        $perPage = (int) $request->input('per_page', 15);
+        $perPage = $perPage > 0 ? $perPage : 15;
+
+        return response()->json($query->latest()->paginate($perPage));
+    }
+
+    /**
+     * Crée un nouvel utilisateur (action administrative).
      */
     public function store(Request $request)
     {
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|string|email|max:255|unique:users',
-            'password' => 'required|string|min:6',
+        $this->authorize('create', User::class);
+
+        $validated = $request->validate([
+            'name'     => 'required|string|max:255',
+            'email'    => 'required|email|max:255|unique:users,email',
+            'password' => 'required|string|min:8|confirmed',
+            'role'     => ['required', 'string', Rule::exists('roles', 'name')],
         ]);
 
         $user = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password),
+            'name'     => $validated['name'],
+            'email'    => $validated['email'],
+            'password' => Hash::make($validated['password']),
         ]);
-        // On v assigner le role Client
-        $user->assignRole('Client');
 
-        return response()->json([
-            'message' => 'Utilisateur créé avec succès',
-            'user' => $user
-        ], 201);
+        if (\method_exists($user, 'assignRole') && isset($validated['role'])) {
+            $user->assignRole($validated['role']);
+        }
+
+        return response()->json(['message' => 'Utilisateur créé avec succès.', 'user' => $user->load('roles')], 201);
     }
-    
-    public function login(Request $request)
-{
-    $request->validate([
-        'email' => 'required|email',
-        'password' => 'required|string',
-    ]);
-
-    $user = User::where('email', $request->email)->first();
-
-    if (!$user || !Hash::check($request->password, $user->password)) {
-        return response()->json(['message' => 'Identifiants invalides'], 401);
-    }
-
-    $token = $user->createToken('API Token')->plainTextToken;
-
-    return response()->json([
-        'message' => 'Connexion réussie',
-        'token' => $token,
-        'user' => [
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-            'roles' => $user->getRoleNames(), 
-            'permissions' => $user->getAllPermissions()->pluck('name')
-        ]
-    ], 200);
-}
 
     /**
-     * Afficher un utilisateur spécifique.
-     * Accessible uniquement par l'utilisateur lui-même ou l'administrateur.
+     * Affiche un utilisateur spécifique.
      */
-    public function show(string $id)
+    public function show(User $user)
     {
-        $user = User::find($id);
-
-        if (!$user) {
-            return response()->json(['message' => 'Utilisateur non trouvé'], 404);
-        }
-        return response()->json($user, 200);
+        $this->authorize('view', $user);
+        return response()->json($user->load('roles'));
     }
 
     /**
-     * Mettre à jour un utilisateur.
-     * Accessible uniquement par l'utilisateur lui-même ou l'administrateur.
+     * Met à jour un utilisateur spécifique.
      */
-
-public function update(Request $request, string $id)
-{
-    try {
-
-        $authUser = Auth::user();
-        if (!$authUser) {
-            return response()->json(['message' => 'Non authentifié'], 401);
-        }
-        $user = User::find($id);
-        if (!$user) {
-            return response()->json(['message' => 'Utilisateur non trouvé'], 404);
-        }
+    public function update(Request $request, User $user)
+    {
+        $this->authorize('update', $user);
 
         $validated = $request->validate([
-            'name' => 'sometimes|string|max:255',
-            'email' => 'sometimes|string|email|max:255|unique:users,email,'.$user->id,
-            'password' => 'sometimes|string|min:6',
+            'name'     => 'sometimes|string|max:255',
+            'email'    => ['sometimes', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
+            'password' => 'nullable|string|min:8|confirmed',
+            'role'     => ['sometimes', 'string', Rule::exists('roles', 'name')],
         ]);
 
-        $user->save();
+        if (isset($validated['role'])) {
+            $current = auth()->user();
+            if (! $current || ! $current->hasPermissionTo('user-update-role')) {
+                unset($validated['role']);
+            }
+        }
 
-        return response()->json([
-            'message' => 'Utilisateur mis à jour avec succès',
-            'user' => $user
-        ], 200);
+        if (!empty($validated['password'])) {
+            $validated['password'] = Hash::make($validated['password']);
+        } else {
+            unset($validated['password']);
+        }
 
-    } catch (\Exception $e) {
-        Log::error('Erreur lors de la mise à jour: ' . $e->getMessage());
-        return response()->json([
-            'message' => 'Une erreur est survenue lors de la mise à jour',
-            'error' => $e->getMessage()
-        ], 500);
+        $user->update($validated);
+
+        if (isset($validated['role'])) {
+            $user->syncRoles([$validated['role']]);
+        }
+
+        return response()->json(['message' => 'Utilisateur mis à jour.', 'user' => $user->fresh()->load('roles')]);
     }
-}
-    /**
-     * Supprimer un utilisateur.
-     * Accessible uniquement par un administrateur.
-     */
-    public function destroy(string $id)
-    {
-        $user = User::find($id);
 
-        if (!$user) {
-            return response()->json(['message' => 'Utilisateur non trouvé'], 404);
+    /**
+     * Supprime un utilisateur.
+     */
+    public function destroy(User $user)
+    {
+        $this->authorize('delete', $user);
+
+        if ($user->hasRole('Super-Admin') && User::role('Super-Admin')->count() === 1) {
+            return response()->json(['message' => 'Impossible de supprimer le dernier Super-Admin.'], 403);
+        }
+
+        if ($user->reservations()->where('date_depart', '>=', now()->toDateString())->exists()) {
+            return response()->json(['message' => 'Cet utilisateur a des réservations actives ou futures.'], 409);
         }
 
         $user->delete();
 
-        return response()->json(['message' => 'Utilisateur supprimé avec succès'], 200);
+        return response()->json(['message' => 'Utilisateur supprimé.']);
     }
 
     /**
-     * Déconnexion de l'utilisateur.
-     * Révoque le token d'authentification.
+     * Récupère l'utilisateur actuellement authentifié.
      */
-    public function logout(Request $request)
+    public function me(Request $request)
     {
-        $user = Auth::user();
-        if ($user) {
-            $user->tokens()->delete();
-            return response()->json(['message' => 'Déconnexion réussie'], 200);     
-        } else {
-            return response()->json(['message' => 'Utilisateur non authentifié'], 401);
+        $user = $request->user();
 
-        }
-    }
-    /**
-     * Rechercher des utilisateurs par nom ou email.
-     * Accessible aux personnes ayant la permission 'user-list'.
-     */
-    public function search(Request $request)    
-    {
-        $query = $request->input('query');
-
-        if (!$query) {
-            return response()->json(['message' => 'Aucune requête de recherche fournie'], 400);
+        if (! $user) {
+            return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $users = \App\Models\User::where(function ($q) use ($query) {
-                $q->where('name', 'like', "%{$query}%")
-                  ->orWhere('email', 'like', "%{$query}%");
-            })
-            ->role('Client') 
-            ->limit(10) 
-            ->get(['id', 'name', 'email']); 
+        $user->load('roles', 'permissions');
 
-        return response()->json($users, 200);
+        return response()->json($user);
     }
-
-    public function forgotPassword(Request $request)
-    {
-        $request->validate([
-            'email' => 'required|email|exists:users,email',
-        ]);
-
-        // Logique pour envoyer un email de réinitialisation de mot de passe
-        // ...
-
-        return response()->json(['message' => 'Email de réinitialisation envoyé'], 200);
-    }
-    public function resetPassword(Request $request)
-    {
-        $request->validate([
-            'token' => 'required|string',
-            'email' => 'required|email|exists:users,email',             
-            'password' => 'required|string|min:6|confirmed',
-        ]);
-        // Logique pour réinitialiser le mot de passe
-        $user = User::where('email', $request->email)->first();
-        if (!$user) {
-            return response()->json(['message' => 'Utilisateur non trouvé'], 404);
-
-        }
-        $user->password = Hash::make($request->password);
-        $user->save();
-        return response()->json(['message' => 'Mot de passe réinitialisé avec succès'], 200);
-    }
-    public function verifyEmail(Request $request)
-    {
-        $request->validate([
-            'email' => 'required|email|exists:users,email',
-            'verification_code' => 'required|string',
-        ]);
-
-        // Logique pour vérifier le code de vérification
-        // ...
-
-        return response()->json(['message' => 'Email vérifié avec succès'], 200);
-    }
-
-    
 }
-
-

@@ -2,9 +2,9 @@
 
 namespace App\Http\Middleware;
 
-use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Closure;
 
 class AdminMiddleware
 {
@@ -17,9 +17,8 @@ class AdminMiddleware
      */
     public function handle(Request $request, Closure $next)
     {
-        // Vérifier si l'utilisateur est authentifié et s'il est admin
-        if (!Auth::check() && !Auth::user()->is_admin) {
-            return response()->json(['message' => 'Accès interdit, vous n\'êtes pas administrateur.'], 403);
+        if (!Auth::check() || !Auth::user()->hasRole('Super-Admin')) {
+            return response()->json(['message' => 'Accès interdit. Seuls les administrateurs peuvent accéder à cette ressource.'], 403);
         }
 
         return $next($request);
